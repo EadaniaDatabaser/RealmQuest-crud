@@ -1,18 +1,54 @@
 using Microsoft.Data.Sqlite;
 
-// Kør eksemplet, og se hvordan rækker fra Player-tabellen bliver til Player-objekter.
-foreach (Player player in GetAllPlayers())
+const int UniqueConstraint = 2067;
+
+foreach (Player existingPlayer in GetAllPlayers())
 {
-    Console.WriteLine($"{player.PlayerID}: {player.Username} ({player.Email})");
+    Console.WriteLine($"{existingPlayer.PlayerID}: {existingPlayer.Username} ({existingPlayer.Email})");
 }
 
-// Implementér de fire øvrige metoder. Åbn en forbindelse i hver metode.
-// Player? GetPlayerById(long id) - returnér null ved et ukendt ID.
-// long CreatePlayer(Player player) - returnér det nye PlayerID.
-// bool UpdatePlayer(Player player) - gem Username og Email, og kontrollér antal ændrede rækker.
-// bool DeletePlayer(long id) - slet ud fra ID, og kontrollér antal slettede rækker.
+long unknownId = -1;
+Console.WriteLine($"Ukendt ID giver null: {GetPlayerById(unknownId) is null}");
+Console.WriteLine($"Opdatering af ukendt ID: {UpdatePlayer(new Player { PlayerID = unknownId })}");
+Console.WriteLine($"Sletning af ukendt ID: {DeletePlayer(unknownId)}");
 
-// Afprøv metoderne her i Program.cs med et ukendt ID, et dubletnavn og et navn med apostrof.
+string suffix = Guid.NewGuid().ToString("N");
+var player = new Player
+{
+    Username = $"O'Connor_{suffix}",
+    Email = $"player_{suffix}@example.com",
+    CreatedDate = DateTime.Today.ToString("yyyy-MM-dd")
+};
+
+player.PlayerID = CreatePlayer(player);
+Console.WriteLine($"Oprettet PlayerID: {player.PlayerID}");
+Console.WriteLine($"Hentet brugernavn: {GetPlayerById(player.PlayerID)?.Username}");
+
+try
+{
+    var duplicate = new Player
+    {
+        Username = player.Username,
+        Email = $"duplicate_{suffix}@example.com",
+        CreatedDate = player.CreatedDate
+    };
+
+    CreatePlayer(duplicate);
+}
+catch (SqliteException ex) when (ex.SqliteExtendedErrorCode == UniqueConstraint)
+{
+    Console.WriteLine("Brugernavnet eller e-mailadressen er allerede i brug.");
+}
+
+player.Email = $"updated_{suffix}@example.com";
+Console.WriteLine($"E-mail i objektet: {player.Email}");
+Console.WriteLine($"E-mail i databasen før UPDATE: {GetPlayerById(player.PlayerID)?.Email}");
+
+Console.WriteLine($"Player opdateret: {UpdatePlayer(player)}");
+Console.WriteLine($"E-mail i databasen efter UPDATE: {GetPlayerById(player.PlayerID)?.Email}");
+
+Console.WriteLine($"Player slettet: {DeletePlayer(player.PlayerID)}");
+Console.WriteLine($"Opslag efter sletning giver null: {GetPlayerById(player.PlayerID) is null}");
 
 static List<Player> GetAllPlayers()
 {
@@ -55,4 +91,80 @@ static string GetConnectionString()
     };
 
     return builder.ToString();
+}
+
+static Player? GetPlayerById(long id)
+{
+    using var connection = new SqliteConnection(GetConnectionString());
+    connection.Open();
+
+    using var command = connection.CreateCommand();
+    command.CommandText = """
+        SELECT PlayerID, Username, Email, CreatedDate
+        FROM Player
+        WHERE PlayerID = @id;
+        """;
+    command.Parameters.AddWithValue("@id", id);
+
+    using var reader = command.ExecuteReader();
+    if (reader.Read())
+    {
+        return ReadPlayer(reader);
+    }
+
+    return null;
+}
+
+static long CreatePlayer(Player player)
+{
+    using var connection = new SqliteConnection(GetConnectionString());
+    connection.Open();
+
+    using var command = connection.CreateCommand();
+    command.CommandText = """
+        INSERT INTO Player (Username, Email, CreatedDate)
+        VALUES (@username, @email, @createdDate);
+        """;
+    command.Parameters.AddWithValue("@username", player.Username);
+    command.Parameters.AddWithValue("@email", player.Email);
+    command.Parameters.AddWithValue("@createdDate", player.CreatedDate);
+
+    if (command.ExecuteNonQuery() != 1)
+    {
+        throw new InvalidOperationException("Spilleren blev ikke oprettet.");
+    }
+
+    using var getId = connection.CreateCommand();
+    getId.CommandText = "SELECT last_insert_rowid();";
+    return (long)getId.ExecuteScalar()!;
+}
+
+static bool UpdatePlayer(Player player)
+{
+    using var connection = new SqliteConnection(GetConnectionString());
+    connection.Open();
+
+    using var command = connection.CreateCommand();
+    command.CommandText = """
+        UPDATE Player
+        SET Username = @username, Email = @email
+        WHERE PlayerID = @id;
+        """;
+    command.Parameters.AddWithValue("@username", player.Username);
+    command.Parameters.AddWithValue("@email", player.Email);
+    command.Parameters.AddWithValue("@id", player.PlayerID);
+
+    return command.ExecuteNonQuery() == 1;
+}
+
+static bool DeletePlayer(long id)
+{
+    using var connection = new SqliteConnection(GetConnectionString());
+    connection.Open();
+
+    using var command = connection.CreateCommand();
+    command.CommandText = "DELETE FROM Player WHERE PlayerID = @id;";
+    command.Parameters.AddWithValue("@id", id);
+
+    return command.ExecuteNonQuery() == 1;
 }
